@@ -87,7 +87,8 @@
   .field input, .field select { width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 7px 9px; font: 12.5px var(--mono); }
   .field input:focus, .field select:focus { outline: none; border-color: #3a4c5d; }
 
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: repeat(3, 1fr); } }
   .stat { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
   .stat .v { font: 600 20px/1.1 var(--mono); letter-spacing: -.02em; }
   .stat .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .07em; margin-top: 4px; }
@@ -211,6 +212,7 @@
         <div class="card-h">
           <h2 id="resultTitle">Result</h2>
           <div class="right">
+            <span class="pill" id="grade" style="display:none"></span>
             <button id="dl-srt">SRT</button>
             <button id="dl-vtt">VTT</button>
             <button id="dl-ass">ASS</button>
@@ -223,6 +225,7 @@
             <div class="stat err"><div class="v" id="s-err">0</div><div class="k">errors</div></div>
             <div class="stat warn"><div class="v" id="s-warn">0</div><div class="k">warnings</div></div>
             <div class="stat"><div class="v" id="s-cps">0</div><div class="k">peak cps</div></div>
+            <div class="stat"><div class="v" id="s-score">–</div><div class="k">score /100</div></div>
           </div>
           <div class="map">
             <div class="map-track" id="map"></div>
@@ -237,7 +240,7 @@
   </div>
 
   <footer>
-    <span>cuefix 1.0.0</span>
+    <span>cuefix 2.0.0</span>
     <span>Zero dependencies · one HTML file · <code>connect-src 'none'</code></span>
     <span class="sp">Also a CLI: <kbd>node cli.js subs.srt --fix</kbd></span>
   </footer>
@@ -248,7 +251,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var state = { text: '', format: null, cues: [], result: null, output: null, changes: [], fixed: false, name: 'subtitles' };
+  var state = { text: '', format: null, cues: [], result: null, output: null, changes: [], fixed: false, name: 'subtitles', parseErrors: [] };
 
   var SAMPLE = [
     '1',
@@ -281,12 +284,8 @@
     ''
   ].join('\n');
 
-  var PRESETS = {
-    netflix: { cps: 20, minDur: 833, maxDur: 7000, maxLine: 42, maxLines: 2 },
-    broadcast: { cps: 17, minDur: 1000, maxDur: 6000, maxLine: 37, maxLines: 2 },
-    web: { cps: 21, minDur: 1000, maxDur: 7000, maxLine: 45, maxLines: 2 },
-    kids: { cps: 17, minDur: 1200, maxDur: 6000, maxLine: 37, maxLines: 2 }
-  };
+  // One source of truth for presets, shared with the CLI (app.js).
+  var PRESETS = Cuefix.PRESETS;
 
   function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
@@ -306,14 +305,16 @@
     var text = $('input').value;
     state.text = text;
     if (!text.trim()) {
-      state.cues = []; state.result = null; state.format = null;
+      state.cues = []; state.result = null; state.format = null; state.parseErrors = [];
       $('fmt').textContent = 'no input'; $('fmt').className = 'badge';
       $('count').textContent = '0 cues';
       render();
       return;
     }
     state.format = Cuefix.detectFormat(text);
-    state.cues = Cuefix.parse(text, state.format);
+    var parsed = Cuefix.parseDetailed(text, state.format);
+    state.cues = parsed.cues;
+    state.parseErrors = parsed.errors;
     state.output = state.cues;
     state.changes = [];
     state.fixed = false;
@@ -348,21 +349,35 @@
   function render() {
     var r = state.result;
     $('resultTitle').textContent = state.fixed ? 'Result (fixed)' : 'Result';
+    var hasOutput = !!(state.output && state.output.length);
+    ['dl-srt', 'dl-vtt', 'dl-ass'].forEach(function (id) { $(id).disabled = !hasOutput; });
+    $('dl-report').disabled = !r;
     if (!r) {
-      $('s-cues').textContent = '0'; $('s-err').textContent = '0'; $('s-warn').textContent = '0'; $('s-cps').textContent = '0';
-      $('issues').innerHTML = '<div class="empty">Drop a subtitle file or load the sample to see what is wrong with it.</div>';
+      $('s-cues').textContent = '0'; $('s-err').textContent = '0'; $('s-warn').textContent = '0'; $('s-cps').textContent = '0'; $('s-score').textContent = '–';
+      $('grade').style.display = 'none';
+      $('issues').innerHTML = state.parseErrors.length
+        ? state.parseErrors.map(function (e) {
+            return '<div class="issue"><span class="sev error">error</span><span class="msg">' + esc(e.message) + ' <span class="rule">parse-error</span></span><span class="cue-jump">line ' + e.line + '</span></div>';
+          }).join('')
+        : '<div class="empty">Drop a subtitle file or load the sample to see what is wrong with it.</div>';
       $('cues').innerHTML = ''; $('map').innerHTML = ''; $('changes').innerHTML = '';
       return;
     }
     var s = r.stats;
     $('s-cues').textContent = s.cues;
-    $('s-err').textContent = s.errors;
+    $('s-err').textContent = s.errors + state.parseErrors.length;
     $('s-warn').textContent = s.warnings;
     $('s-cps').textContent = s.maxCps.toFixed(1);
+    $('s-score').textContent = s.score;
+    $('s-score').parentElement.className = 'stat ' + (s.grade === 'A' || s.grade === 'B' ? 'ok' : s.grade === 'C' ? 'warn' : 'err');
+    var grade = $('grade');
+    grade.style.display = '';
+    grade.innerHTML = 'Grade <b>' + s.grade + '</b> · ' + s.score + '/100';
 
     var cues = state.output;
-    var total = Math.max(1, s.duration + Math.min.apply(null, cues.map(function (c) { return c.start; })));
     var origin = Math.min.apply(null, cues.map(function (c) { return c.start; }));
+    var maxEnd = Math.max.apply(null, cues.map(function (c) { return c.end; }));
+    var total = Math.max(1, maxEnd - origin);
     var byCue = {};
     r.issues.forEach(function (i) { (byCue[i.cueIndex] = byCue[i.cueIndex] || []).push(i); });
 
@@ -379,10 +394,15 @@
     $('map').innerHTML = map;
 
     // issues
-    if (!r.issues.length) {
+    var parseRows = state.parseErrors.map(function (e) {
+      return '<div class="issue"><span class="sev error">error</span>' +
+        '<span class="msg">' + esc(e.message) + ' <span class="rule">parse-error</span></span>' +
+        '<span class="cue-jump">line ' + e.line + '</span></div>';
+    }).join('');
+    if (!r.issues.length && !state.parseErrors.length) {
       $('issues').innerHTML = '<div class="empty" style="color:#8ee0a6">No issues. This file passes every rule below.</div>';
     } else {
-      $('issues').innerHTML = r.issues.map(function (i) {
+      $('issues').innerHTML = parseRows + r.issues.map(function (i) {
         return '<div class="issue" data-cue="' + i.cueIndex + '">' +
           '<span class="sev ' + i.severity + '">' + i.severity + '</span>' +
           '<span class="msg">' + esc(i.message) + ' <span class="rule">' + i.rule + '</span></span>' +
@@ -451,7 +471,7 @@
   });
   $('dl-report').addEventListener('click', function () {
     if (!state.result) return;
-    download(base() + '.cuefix.md', Cuefix.toReportMarkdown(state.output, state.result, opts()), 'text/markdown;charset=utf-8');
+    download(base() + '.cuefix.md', Cuefix.toReportMarkdown(state.output, state.result, opts(), { changes: state.changes, parseErrors: state.parseErrors }), 'text/markdown;charset=utf-8');
   });
 
   $('sample').addEventListener('click', function () {
@@ -465,7 +485,7 @@
   $('preset').addEventListener('change', function () {
     var p = PRESETS[$('preset').value];
     if (!p) return;
-    $('cps').value = p.cps; $('minDur').value = p.minDur; $('maxDur').value = p.maxDur;
+    $('cps').value = p.maxCps; $('minDur').value = p.minDur; $('maxDur').value = p.maxDur;
     $('maxLine').value = p.maxLine; $('maxLines').value = p.maxLines;
     if (state.fixed) doFix(); else analyze();
   });
@@ -506,12 +526,17 @@
     reader.readAsText(f);
   }
 
-  if (location.hash === '#demo' || location.hash === '#sample') {
+  if (location.hash === '#demo' || location.hash === '#sample' || location.hash === '#demo-fixed') {
     $('input').value = SAMPLE;
     state.name = 'broken-sample.srt';
     $('fname').textContent = 'broken-sample.srt';
   }
-  read();
+  if (location.hash === '#demo-fixed') {
+    read();
+    doFix();
+  } else {
+    read();
+  }
 })();
 </script>
 </body>

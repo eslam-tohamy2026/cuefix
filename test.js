@@ -189,6 +189,156 @@ test('markdown report mentions the issues', function () {
   assert.ok(md.indexOf('overlap') !== -1);
 });
 
+test('parseTime reads negative timecodes instead of dropping them', function () {
+  assert.equal(C.parseTime('-00:00:01,500'), -1500);
+  var cues = C.parse('1\n-00:00:01,000 --> 00:00:02,000\nNegative start\n');
+  assert.equal(cues.length, 1);
+  assert.equal(cues[0].start, -1000);
+  var r = C.analyze(cues);
+  assert.ok(r.issues.some(function (i) { return i.rule === 'negative'; }), 'negative flagged');
+  var fixed = C.fix(cues);
+  assert.equal(fixed.cues[0].start, 0);
+});
+
+test('parses cues that run together without blank lines', function () {
+  var cues = C.parse('1\n00:00:01,000 --> 00:00:02,000\nFirst cue\n2\n00:00:03,000 --> 00:00:04,000\nSecond cue\n');
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].text, 'First cue');
+  assert.equal(cues[1].text, 'Second cue');
+  assert.equal(cues[1].start, 3000);
+});
+
+test('parseDetailed reports a bad timecode instead of dropping the block', function () {
+  var d = C.parseDetailed('1\n00:00:01,000 --> sometime later\nBad times\n\n2\n00:00:05,000 --> 00:00:06,000\nGood cue\n');
+  assert.equal(d.cues.length, 1);
+  assert.equal(d.errors.length, 1);
+  assert.equal(d.errors[0].line, 2);
+});
+
+test('markup tags do not count towards reading speed or line length', function () {
+  var cues = C.parse('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<i>Italic line with markup tags inside it</i>\n', 'vtt');
+  assert.equal(C.countChars(cues[0].text), 38);
+  var r = C.analyze(cues);
+  assert.ok(!r.issues.some(function (i) { return i.rule === 'reading-speed'; }), 'no false fast flag');
+  assert.ok(!r.issues.some(function (i) { return i.rule === 'line-too-long'; }), 'no false long-line flag');
+  assert.equal(C.stripMarkup('<v Sam>Hi</v>'), 'Hi');
+});
+
+test('VTT cue ids survive a round trip', function () {
+  var cues = C.parse('WEBVTT\n\nmy-cue-id\n00:00:01.000 --> 00:00:03.000\nHello id\n', 'vtt');
+  assert.equal(cues[0].id, 'my-cue-id');
+  var out = C.serialize(cues, 'vtt');
+  assert.ok(out.indexOf('my-cue-id\n00:00:01.000') !== -1);
+  assert.equal(C.parse(out, 'vtt')[0].id, 'my-cue-id');
+});
+
+test('ASS output defines every style the cues use', function () {
+  var ass = '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Top,,0,0,0,,Styled line\nDialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Plain line\n';
+  var cues = C.parse(ass);
+  var out = C.serialize(cues, 'ass');
+  assert.ok(out.indexOf('Style: Top,') !== -1, 'Top style defined');
+  assert.ok(out.indexOf('Style: Default,') !== -1, 'Default style defined');
+  assert.equal(C.parse(out).length, 2);
+});
+
+test('whitespace is flagged and cleaned by fix', function () {
+  var cues = C.parse('1\n00:00:01,000 --> 00:00:04,000\n  Padded line  with  double spaces  \n');
+  var r = C.analyze(cues);
+  assert.ok(r.issues.some(function (i) { return i.rule === 'whitespace'; }), 'whitespace flagged');
+  var fixed = C.fix(cues);
+  assert.equal(fixed.cues[0].text, 'Padded line with double spaces');
+  assert.equal(C.analyze(fixed.cues).issues.filter(function (i) { return i.rule === 'whitespace'; }).length, 0);
+});
+
+test('fix widens a too-small gap when there is room', function () {
+  var cues = C.parse('1\n00:00:01,000 --> 00:00:03,000\nFirst\n\n2\n00:00:03,020 --> 00:00:05,000\nSecond\n');
+  var fixed = C.fix(cues);
+  assert.ok(fixed.cues[1].start - fixed.cues[0].end >= C.DEFAULTS.minGap);
+  assert.ok(fixed.changes.some(function (c) { return /gap/.test(c); }), 'gap change recorded');
+});
+
+test('fix never shortens a cue just because the gap is small', function () {
+  var cues = C.parse('1\n00:00:16,500 --> 00:00:17,000\nShort one\n\n2\n00:00:17,000 --> 00:00:18,000\nNext cue\n');
+  var fixed = C.fix(cues);
+  assert.equal(fixed.cues[0].end, 17000, 'end untouched: no room to extend, nothing to trim');
+});
+
+test('analyze scores the file and grades it A to F', function () {
+  var clean = C.analyze(C.parse('1\n00:00:01,000 --> 00:00:04,000\nA short clean line.\n'));
+  assert.equal(clean.stats.score, 100);
+  assert.equal(clean.stats.grade, 'A');
+  var bad = C.analyze(C.parse(SRT));
+  assert.ok(bad.stats.score < 100 && bad.stats.score >= 0);
+  assert.ok(['B', 'C', 'D', 'F'].indexOf(bad.stats.grade) !== -1);
+  assert.equal(C.formatDuration(27000), '00:27');
+  assert.equal(C.formatDuration(3723000), '1:02:03');
+});
+
+test('presets are shared and sane', function () {
+  assert.equal(C.PRESETS.netflix.maxCps, 20);
+  assert.equal(C.PRESETS.broadcast.maxLine, 37);
+  assert.equal(C.PRESETS.kids.maxCps, 17);
+  assert.equal(C.PRESETS.web.maxLine, 45);
+  assert.equal(C.VERSION, '2.0.0');
+});
+
+test('wrapText balances a two-line result instead of leaving a runt', function () {
+  var lines = C.wrapText('Hello world this is a test', 20, 2);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].length >= 6, 'second line is not a runt: ' + lines[1]);
+  assert.equal(lines.join(' '), 'Hello world this is a test');
+});
+
+test('shift keeps end at or after start', function () {
+  var cues = C.parse('1\n00:00:00,100 --> 00:00:00,300\nEarly\n');
+  var moved = C.shift(cues, -500);
+  assert.equal(moved[0].start, 0);
+  assert.ok(moved[0].end >= moved[0].start);
+});
+
+test('CLI rejects bad values with exit code 2', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuefix-'));
+  var file = path.join(dir, 'in.srt');
+  fs.writeFileSync(file, SRT);
+  [['--format', 'xyz'], ['--fail-on', 'bogus'], ['--preset', 'bogus'], ['--cps', 'abc'], ['--nonsense']].forEach(function (args) {
+    var status = 0;
+    try {
+      cp.execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), file].concat(args), { stdio: 'pipe' });
+    } catch (e) { status = e.status; }
+    assert.equal(status, 2, args.join(' '));
+  });
+});
+
+test('CLI checks several files and presets in one run', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuefix-'));
+  var a = path.join(dir, 'a.srt');
+  var b = path.join(dir, 'b.srt');
+  fs.writeFileSync(a, SRT);
+  fs.writeFileSync(b, '1\n00:00:01,000 --> 00:00:04,000\nClean line.\n');
+  var out = cp.execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), a, b, '--json', '--fail-on', 'none'], { encoding: 'utf8' });
+  var data = JSON.parse(out);
+  assert.ok(Array.isArray(data) && data.length === 2, 'two results');
+  assert.equal(data[1].stats.grade, 'A');
+  assert.equal(data[1].stats.score, 100);
+  var kids = cp.execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), b, '--preset', 'kids', '--json', '--fail-on', 'none'], { encoding: 'utf8' });
+  assert.equal(JSON.parse(kids).stats.grade, 'A');
+});
+
+test('CLI reports parse errors and counts them for --fail-on', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuefix-'));
+  var file = path.join(dir, 'bad.srt');
+  fs.writeFileSync(file, '1\n00:00:01,000 --> sometime later\nBad times\n\n2\n00:00:05,000 --> 00:00:06,000\nGood cue\n');
+  var out = cp.execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), file, '--json', '--fail-on', 'none'], { encoding: 'utf8' });
+  var data = JSON.parse(out);
+  assert.equal(data.cues, 1);
+  assert.equal(data.parseErrors.length, 1);
+  var status = 0;
+  try {
+    cp.execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), file, '--fail-on', 'error'], { stdio: 'pipe' });
+  } catch (e) { status = e.status; }
+  assert.equal(status, 1);
+});
+
 var failed = 0;
 tests.forEach(function (t) {
   try { t[1](); console.log('  ok  ' + t[0]); }
