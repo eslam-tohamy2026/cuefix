@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>cuefix - subtitle timing, checked and fixed</title>
+<meta name="description" content="Check and repair subtitle timing offline: reading speed, overlaps, cue length, line wrapping, format conversion.">
+<style>
+  :root {
+    --bg: #0a0e13;
+    --bg-soft: #0f151c;
+    --panel: #111922;
+    --panel-2: #0d141b;
+    --line: #1f2b37;
+    --line-soft: #17222c;
+    --ink: #e8eef4;
+    --dim: #93a5b6;
+    --dimmer: #64798c;
+    --accent: #f5b54a;
+    --accent-ink: #1a1206;
+    --err: #ff6b6b;
+    --warn: #f5b54a;
+    --info: #7aa2f7;
+    --ok: #4ade80;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(900px 400px at 15% -10%, rgba(245,181,74,.08), transparent 70%),
+      radial-gradient(700px 300px at 90% 0%, rgba(122,162,247,.06), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 26px 22px 60px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid var(--line-soft); }
+  .mark { width: 34px; height: 34px; flex: 0 0 34px; }
+  .brand { display: flex; flex-direction: column; gap: 2px; }
+  .brand h1 { margin: 0; font-size: 19px; letter-spacing: .01em; font-weight: 650; }
+  .brand p { margin: 0; color: var(--dim); font-size: 13px; }
+  .head-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .pill { font-size: 11.5px; color: var(--dim); border: 1px solid var(--line); background: var(--panel-2); padding: 5px 10px; border-radius: 999px; white-space: nowrap; }
+  .pill b { color: var(--ok); font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: minmax(340px, 430px) 1fr; gap: 18px; margin-top: 20px; align-items: start; }
+  @media (max-width: 940px) { .grid { grid-template-columns: 1fr; } }
+
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.02), transparent 40%), var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card + .card { margin-top: 18px; }
+  .card-h { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line-soft); }
+  .card-h h2 { margin: 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 650; }
+  .card-h .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .card-b { padding: 16px; }
+
+  .drop { border: 1.5px dashed #2b3b4a; border-radius: 11px; padding: 22px 16px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; background: var(--panel-2); }
+  .drop:hover, .drop.over { border-color: var(--accent); background: #141b22; }
+  .drop .big { font-size: 14px; font-weight: 600; }
+  .drop .small { color: var(--dimmer); font-size: 12.5px; margin-top: 4px; }
+  .drop svg { opacity: .8; margin-bottom: 6px; }
+
+  textarea { width: 100%; margin-top: 12px; min-height: 168px; resize: vertical; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12.5px/1.6 var(--mono); }
+  textarea:focus { outline: none; border-color: #3a4c5d; }
+
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .badge { font: 11px/1 var(--mono); padding: 5px 8px; border-radius: 6px; background: #16202a; border: 1px solid var(--line); color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  .badge.hot { color: var(--accent); border-color: #43331a; background: #1d1608; }
+  .meta { color: var(--dimmer); font-size: 12.5px; }
+
+  button, .btn { font: inherit; cursor: pointer; border-radius: 9px; border: 1px solid var(--line); background: #16202a; color: var(--ink); padding: 8px 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 7px; transition: background .12s, border-color .12s, transform .06s; }
+  button:hover, .btn:hover { background: #1c2733; border-color: #2c3c4b; text-decoration: none; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: #d99e35; font-weight: 650; }
+  button.primary:hover { background: #ffc45f; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .field label { display: block; font-size: 11.5px; color: var(--dim); margin-bottom: 4px; }
+  .field input, .field select { width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 7px 9px; font: 12.5px var(--mono); }
+  .field input:focus, .field select:focus { outline: none; border-color: #3a4c5d; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .stat { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
+  .stat .v { font: 600 20px/1.1 var(--mono); letter-spacing: -.02em; }
+  .stat .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .07em; margin-top: 4px; }
+  .stat.err .v { color: var(--err); }
+  .stat.warn .v { color: var(--warn); }
+  .stat.ok .v { color: var(--ok); }
+
+  .map { margin-top: 14px; background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 9px; padding: 8px; }
+  .map-track { position: relative; height: 26px; }
+  .map-track i { position: absolute; top: 8px; height: 10px; border-radius: 3px; background: #2f4354; min-width: 2px; }
+  .map-track i.e { background: rgba(255,107,107,.75); }
+  .map-track i.w { background: rgba(245,181,74,.7); }
+  .map-legend { display: flex; gap: 14px; font-size: 11px; color: var(--dimmer); padding: 2px 2px 0; }
+  .map-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: #2f4354; }
+  .map-legend span.e::before { background: rgba(255,107,107,.75); }
+  .map-legend span.w::before { background: rgba(245,181,74,.7); }
+
+  .issues { margin-top: 16px; max-height: 300px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
+  .issue { display: grid; grid-template-columns: 62px 1fr auto; gap: 10px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+  .issue:last-child { border-bottom: 0; }
+  .issue:hover { background: #131c25; cursor: pointer; }
+  .sev { font: 600 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .07em; padding: 4px 6px; border-radius: 5px; text-align: center; }
+  .sev.error { color: #ffd7d7; background: rgba(255,107,107,.18); border: 1px solid rgba(255,107,107,.35); }
+  .sev.warn { color: #ffe6bd; background: rgba(245,181,74,.15); border: 1px solid rgba(245,181,74,.32); }
+  .sev.info { color: #d7e3ff; background: rgba(122,162,247,.14); border: 1px solid rgba(122,162,247,.3); }
+  .issue .msg { color: #cfdae5; }
+  .issue .rule { color: var(--dimmer); font: 11px var(--mono); }
+  .cue-jump { font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line); background: #16202a; border-radius: 6px; padding: 2px 7px; }
+
+  .cues { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
+  .cue { display: grid; grid-template-columns: 34px 118px 1fr 62px; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); align-items: start; font-size: 13px; }
+  .cue:last-child { border-bottom: 0; }
+  .cue.hl { background: #1a2430; box-shadow: inset 3px 0 0 var(--accent); }
+  .cue .n { font: 12px var(--mono); color: var(--dimmer); padding-top: 1px; }
+  .cue .t { font: 11.5px/1.45 var(--mono); color: var(--dim); }
+  .cue .t b { color: #c9d6e2; font-weight: 500; }
+  .cue .txt { white-space: pre-wrap; color: #dbe5ee; }
+  .cue .txt.rtl { direction: rtl; text-align: right; }
+  .cue .flags { font: 11px var(--mono); text-align: right; }
+  .cue .flags .e { color: var(--err); }
+  .cue .flags .w { color: var(--warn); }
+  .cue .flags .ok { color: var(--ok); }
+  .cue.bad { background: rgba(255,107,107,.035); }
+
+  .empty { padding: 26px 14px; text-align: center; color: var(--dimmer); font-size: 13px; }
+  .changes { margin-top: 14px; border: 1px solid #23331f; background: rgba(74,222,128,.05); border-radius: 10px; padding: 11px 13px; }
+  .changes h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; color: #a7e0b8; font-weight: 650; }
+  .changes ul { margin: 0; padding-left: 18px; color: #cfe6d6; font-size: 12.5px; }
+  .changes li { margin: 2px 0; }
+
+  footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line-soft); color: var(--dimmer); font-size: 12px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+  footer .sp { margin-left: auto; }
+  kbd { font: 11px var(--mono); background: #16202a; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--dim); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="mark" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="31" height="31" rx="8" stroke="#2b3b4a" stroke-width="1.6"/>
+      <rect x="7" y="12" width="20" height="4.4" rx="2.2" fill="#f5b54a"/>
+      <rect x="7" y="19.5" width="12" height="4.4" rx="2.2" fill="#3c5266"/>
+    </svg>
+    <div class="brand">
+      <h1>cuefix</h1>
+      <p>Subtitle timing, checked and fixed.</p>
+    </div>
+    <div class="head-right">
+      <span class="pill"><b>100% offline</b> · nothing leaves this page</span>
+      <a class="pill" href="https://github.com/eslam-tohamy2026/cuefix" id="gh">GitHub</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <section class="card">
+        <div class="card-h"><h2>Subtitles</h2><div class="right"><button class="ghost" id="sample">Load broken sample</button></div></div>
+        <div class="card-b">
+          <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a subtitle file">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f5b54a" stroke-width="1.6"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
+            <div class="big">Drop an .srt, .vtt or .ass file</div>
+            <div class="small">or click to choose one · or paste below</div>
+            <input type="file" id="file" accept=".srt,.vtt,.ass,.ssa,.txt" class="sr">
+          </div>
+          <textarea id="input" spellcheck="false" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;Paste subtitles here"></textarea>
+          <div class="row">
+            <span class="badge" id="fmt">no input</span>
+            <span class="meta" id="count">0 cues</span>
+            <span class="meta" id="fname"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-h"><h2>Rules</h2><div class="right"><select id="preset" style="background:#0d141b;border:1px solid #1f2b37;color:#93a5b6;border-radius:7px;padding:4px 7px;font:11.5px ui-monospace,monospace">
+          <option value="netflix">Netflix-style</option>
+          <option value="broadcast">Broadcast</option>
+          <option value="web">Web / YouTube</option>
+          <option value="kids">Kids</option>
+        </select></div></div>
+        <div class="card-b">
+          <div class="fields">
+            <div class="field"><label for="cps">Max characters / second</label><input id="cps" type="number" min="5" max="40" value="20"></div>
+            <div class="field"><label for="minDur">Min duration (ms)</label><input id="minDur" type="number" min="100" max="5000" step="50" value="833"></div>
+            <div class="field"><label for="maxDur">Max duration (ms)</label><input id="maxDur" type="number" min="1000" max="20000" step="500" value="7000"></div>
+            <div class="field"><label for="maxLine">Characters per line</label><input id="maxLine" type="number" min="20" max="80" value="42"></div>
+            <div class="field"><label for="maxLines">Lines per cue</label><input id="maxLines" type="number" min="1" max="4" value="2"></div>
+            <div class="field"><label for="shift">Shift all (ms)</label><input id="shift" type="number" step="50" value="0"></div>
+          </div>
+          <div class="row">
+            <button class="primary" id="fix">Fix what is safe</button>
+            <button id="analyze">Re-check</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <div class="card-h">
+          <h2 id="resultTitle">Result</h2>
+          <div class="right">
+            <button id="dl-srt">SRT</button>
+            <button id="dl-vtt">VTT</button>
+            <button id="dl-ass">ASS</button>
+            <button id="dl-report">Report</button>
+          </div>
+        </div>
+        <div class="card-b">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s-cues">0</div><div class="k">cues</div></div>
+            <div class="stat err"><div class="v" id="s-err">0</div><div class="k">errors</div></div>
+            <div class="stat warn"><div class="v" id="s-warn">0</div><div class="k">warnings</div></div>
+            <div class="stat"><div class="v" id="s-cps">0</div><div class="k">peak cps</div></div>
+          </div>
+          <div class="map">
+            <div class="map-track" id="map"></div>
+            <div class="map-legend"><span>clean</span><span class="w">warning</span><span class="e">error</span></div>
+          </div>
+          <div class="issues" id="issues"><div class="empty">Drop a subtitle file or load the sample to see what is wrong with it.</div></div>
+          <div class="cues" id="cues"></div>
+          <div id="changes"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    <span>cuefix 1.0.0</span>
+    <span>Zero dependencies · one HTML file · <code>connect-src 'none'</code></span>
+    <span class="sp">Also a CLI: <kbd>node cli.js subs.srt --fix</kbd></span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { text: '', format: null, cues: [], result: null, output: null, changes: [], fixed: false, name: 'subtitles' };
+
+  var SAMPLE = [
+    '1',
+    '00:00:00,800 --> 00:00:03,600',
+    'This line is far too long for a single subtitle line and it keeps going well past the limit',
+    '',
+    '2',
+    '00:00:03,200 --> 00:00:03,600',
+    'Overlap!',
+    '',
+    '3',
+    '00:00:04,000 --> 00:00:04,300',
+    'Too fast to read',
+    '',
+    '4',
+    '00:00:05,000 --> 00:00:13,500',
+    'This cue stays on screen for ages, which is its own problem, and the line is long again',
+    '',
+    '5',
+    '00:00:14,000 --> 00:00:16,000',
+    'أهلاً بيك في البيت الجديد، النهاردة هنتكلم عن حاجة مهمة جداً',
+    '',
+    '6',
+    '00:00:16,500 --> 00:00:17,000',
+    'Same text',
+    '',
+    '7',
+    '00:00:17,000 --> 00:00:17,400',
+    'Same text',
+    ''
+  ].join('\n');
+
+  var PRESETS = {
+    netflix: { cps: 20, minDur: 833, maxDur: 7000, maxLine: 42, maxLines: 2 },
+    broadcast: { cps: 17, minDur: 1000, maxDur: 6000, maxLine: 37, maxLines: 2 },
+    web: { cps: 21, minDur: 1000, maxDur: 7000, maxLine: 45, maxLines: 2 },
+    kids: { cps: 17, minDur: 1200, maxDur: 6000, maxLine: 37, maxLines: 2 }
+  };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+  function opts() {
+    return {
+      maxCps: Number($('cps').value) || Cuefix.DEFAULTS.maxCps,
+      minDur: Number($('minDur').value) || Cuefix.DEFAULTS.minDur,
+      maxDur: Number($('maxDur').value) || Cuefix.DEFAULTS.maxDur,
+      maxLine: Number($('maxLine').value) || Cuefix.DEFAULTS.maxLine,
+      maxLines: Number($('maxLines').value) || Cuefix.DEFAULTS.maxLines
+    };
+  }
+  function isRtl(t) { return /[\u0590-\u08FF]/.test(t); }
+
+  function read() {
+    var text = $('input').value;
+    state.text = text;
+    if (!text.trim()) {
+      state.cues = []; state.result = null; state.format = null;
+      $('fmt').textContent = 'no input'; $('fmt').className = 'badge';
+      $('count').textContent = '0 cues';
+      render();
+      return;
+    }
+    state.format = Cuefix.detectFormat(text);
+    state.cues = Cuefix.parse(text, state.format);
+    state.output = state.cues;
+    state.changes = [];
+    state.fixed = false;
+    $('fmt').textContent = state.format; $('fmt').className = 'badge hot';
+    $('count').textContent = state.cues.length + ' cue' + (state.cues.length === 1 ? '' : 's');
+    analyze();
+  }
+
+  function analyze() {
+    if (!state.cues.length) { state.result = null; render(); return; }
+    var list = state.cues;
+    var shiftMs = Number($('shift').value) || 0;
+    if (shiftMs) list = Cuefix.shift(list, shiftMs);
+    state.result = Cuefix.analyze(list, opts());
+    state.output = list;
+    render();
+  }
+
+  function doFix() {
+    if (!state.cues.length) return;
+    var list = state.cues;
+    var shiftMs = Number($('shift').value) || 0;
+    if (shiftMs) list = Cuefix.shift(list, shiftMs);
+    var fixed = Cuefix.fix(list, opts());
+    state.output = fixed.cues;
+    state.changes = fixed.changes;
+    state.fixed = true;
+    state.result = Cuefix.analyze(fixed.cues, opts());
+    render();
+  }
+
+  function render() {
+    var r = state.result;
+    $('resultTitle').textContent = state.fixed ? 'Result (fixed)' : 'Result';
+    if (!r) {
+      $('s-cues').textContent = '0'; $('s-err').textContent = '0'; $('s-warn').textContent = '0'; $('s-cps').textContent = '0';
+      $('issues').innerHTML = '<div class="empty">Drop a subtitle file or load the sample to see what is wrong with it.</div>';
+      $('cues').innerHTML = ''; $('map').innerHTML = ''; $('changes').innerHTML = '';
+      return;
+    }
+    var s = r.stats;
+    $('s-cues').textContent = s.cues;
+    $('s-err').textContent = s.errors;
+    $('s-warn').textContent = s.warnings;
+    $('s-cps').textContent = s.maxCps.toFixed(1);
+
+    var cues = state.output;
+    var total = Math.max(1, s.duration + Math.min.apply(null, cues.map(function (c) { return c.start; })));
+    var origin = Math.min.apply(null, cues.map(function (c) { return c.start; }));
+    var byCue = {};
+    r.issues.forEach(function (i) { (byCue[i.cueIndex] = byCue[i.cueIndex] || []).push(i); });
+
+    // timeline map
+    var map = '';
+    cues.forEach(function (c) {
+      var issues = byCue[c.index] || [];
+      var cls = issues.some(function (i) { return i.severity === 'error'; }) ? 'e'
+        : issues.some(function (i) { return i.severity === 'warn'; }) ? 'w' : '';
+      var left = ((c.start - origin) / total) * 100;
+      var width = Math.max(0.6, ((c.end - c.start) / total) * 100);
+      map += '<i class="' + cls + '" style="left:' + left.toFixed(3) + '%;width:' + width.toFixed(3) + '%" title="cue ' + c.index + '"></i>';
+    });
+    $('map').innerHTML = map;
+
+    // issues
+    if (!r.issues.length) {
+      $('issues').innerHTML = '<div class="empty" style="color:#8ee0a6">No issues. This file passes every rule below.</div>';
+    } else {
+      $('issues').innerHTML = r.issues.map(function (i) {
+        return '<div class="issue" data-cue="' + i.cueIndex + '">' +
+          '<span class="sev ' + i.severity + '">' + i.severity + '</span>' +
+          '<span class="msg">' + esc(i.message) + ' <span class="rule">' + i.rule + '</span></span>' +
+          '<span class="cue-jump">cue ' + i.cueIndex + '</span>' +
+        '</div>';
+      }).join('');
+      Array.prototype.forEach.call($('issues').querySelectorAll('.issue'), function (el) {
+        el.addEventListener('click', function () {
+          var target = $('cues').querySelector('[data-i="' + el.getAttribute('data-cue') + '"]');
+          if (!target) return;
+          Array.prototype.forEach.call($('cues').querySelectorAll('.cue'), function (c) { c.classList.remove('hl'); });
+          target.classList.add('hl');
+          target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+      });
+    }
+
+    // cue list
+    $('cues').innerHTML = cues.map(function (c) {
+      var issues = byCue[c.index] || [];
+      var e = issues.filter(function (i) { return i.severity === 'error'; }).length;
+      var w = issues.filter(function (i) { return i.severity === 'warn'; }).length;
+      var dur = ((c.end - c.start) / 1000).toFixed(1);
+      var flag = e ? '<span class="e">' + e + ' err</span>' : w ? '<span class="w">' + w + ' warn</span>' : '<span class="ok">ok</span>';
+      return '<div class="cue' + (e ? ' bad' : '') + '" data-i="' + c.index + '">' +
+        '<div class="n">' + c.index + '</div>' +
+        '<div class="t"><b>' + Cuefix.formatTime(c.start, 'srt').slice(3) + '</b><br>' + Cuefix.formatTime(c.end, 'srt').slice(3) + ' · ' + dur + 's</div>' +
+        '<div class="txt' + (isRtl(c.text) ? ' rtl' : '') + '">' + esc(c.text) + '</div>' +
+        '<div class="flags">' + flag + '</div>' +
+      '</div>';
+    }).join('');
+
+    // changes
+    if (state.changes.length) {
+      $('changes').innerHTML = '<div class="changes"><h3>' + state.changes.length + ' safe fixes applied</h3><ul>' +
+        state.changes.slice(0, 40).map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') +
+        (state.changes.length > 40 ? '<li>... and ' + (state.changes.length - 40) + ' more</li>' : '') +
+        '</ul></div>';
+    } else {
+      $('changes').innerHTML = '';
+    }
+  }
+
+  function download(name, text, mime) {
+    var blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function base() { return (state.name || 'subtitles').replace(/\.[^.]+$/, ''); }
+
+  $('dl-srt').addEventListener('click', function () {
+    if (!state.output || !state.output.length) return;
+    download(base() + (state.fixed ? '.fixed' : '') + '.srt', Cuefix.serialize(state.output, 'srt'));
+  });
+  $('dl-vtt').addEventListener('click', function () {
+    if (!state.output || !state.output.length) return;
+    download(base() + (state.fixed ? '.fixed' : '') + '.vtt', Cuefix.serialize(state.output, 'vtt'));
+  });
+  $('dl-ass').addEventListener('click', function () {
+    if (!state.output || !state.output.length) return;
+    download(base() + (state.fixed ? '.fixed' : '') + '.ass', Cuefix.serialize(state.output, 'ass'));
+  });
+  $('dl-report').addEventListener('click', function () {
+    if (!state.result) return;
+    download(base() + '.cuefix.md', Cuefix.toReportMarkdown(state.output, state.result, opts()), 'text/markdown;charset=utf-8');
+  });
+
+  $('sample').addEventListener('click', function () {
+    $('input').value = SAMPLE;
+    state.name = 'broken-sample.srt';
+    $('fname').textContent = 'broken-sample.srt';
+    read();
+  });
+  $('analyze').addEventListener('click', function () { read(); });
+  $('fix').addEventListener('click', function () { doFix(); });
+  $('preset').addEventListener('change', function () {
+    var p = PRESETS[$('preset').value];
+    if (!p) return;
+    $('cps').value = p.cps; $('minDur').value = p.minDur; $('maxDur').value = p.maxDur;
+    $('maxLine').value = p.maxLine; $('maxLines').value = p.maxLines;
+    if (state.fixed) doFix(); else analyze();
+  });
+
+  var timer = null;
+  $('input').addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(read, 320);
+  });
+  ['cps', 'minDur', 'maxDur', 'maxLine', 'maxLines'].forEach(function (id) {
+    $(id).addEventListener('change', function () { if (state.fixed) doFix(); else analyze(); });
+  });
+  $('shift').addEventListener('change', function () { analyze(); });
+
+  var drop = $('drop'), file = $('file');
+  drop.addEventListener('click', function () { file.click(); });
+  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') file.click(); });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+  file.addEventListener('change', function () { if (file.files[0]) loadFile(file.files[0]); });
+
+  function loadFile(f) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      $('input').value = String(reader.result || '');
+      state.name = f.name;
+      $('fname').textContent = f.name;
+      read();
+    };
+    reader.readAsText(f);
+  }
+
+  if (location.hash === '#demo' || location.hash === '#sample') {
+    $('input').value = SAMPLE;
+    state.name = 'broken-sample.srt';
+    $('fname').textContent = 'broken-sample.srt';
+  }
+  read();
+})();
+</script>
+</body>
+</html>

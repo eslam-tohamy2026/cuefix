@@ -1,0 +1,27 @@
+1
+00:00:00,800 --> 00:00:03,600
+This line is far too long for a single subtitle line and it keeps going well past the limit
+
+2
+00:00:03,200 --> 00:00:03,600
+Overlap!
+
+3
+00:00:04,000 --> 00:00:04,300
+Too fast to read
+
+4
+00:00:05,000 --> 00:00:13,500
+This cue stays on screen for ages, which is its own problem, and the line is long again
+
+5
+00:00:14,000 --> 00:00:16,000
+أهلاً بيك في البيت الجديد، النهاردة هنتكلم عن حاجة مهمة جداً
+
+6
+00:00:16,500 --> 00:00:17,000
+Same text
+
+7
+00:00:17,000 --> 00:00:17,400
+Same text
